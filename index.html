@@ -309,7 +309,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v2.7 / 2026-11-27 GitHub';
+    var SHELL_BUILD = 'v2.8 / 2026-11-30 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -813,6 +813,14 @@
             .then(function (r) { return r.json(); })
             .then(function (r) { postBuy({ type: 'slipRunResult', reqId: d.reqId, ok: !!r.ok, error: r.ok ? '' : (r.error || '요청 실패') }); if (r.ok) { drawerOpen(); agTick(); } })
             .catch(function () { postBuy({ type: 'slipRunResult', reqId: d.reqId, error: 'PC 대기 프로그램에 연결하지 못했습니다' }); });
+          return;
+        }
+        if (d.type === 'slipGw') {
+          if (!AG.ok) { postBuy({ type: 'slipGwResult', reqId: d.reqId, error: 'PC 대기 프로그램에 연결되지 않았습니다' }); return; }
+          fetch(agUrl('/slip/gw'), { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gw: d.gw }) })
+            .then(function (r) { return r.json(); })
+            .then(function (r) { postBuy({ type: 'slipGwResult', reqId: d.reqId, ok: !!r.ok, error: r.ok ? '' : (r.error || '요청 실패') }); if (r.ok) { drawerOpen(); agTick(); } })
+            .catch(function () { postBuy({ type: 'slipGwResult', reqId: d.reqId, error: 'PC 대기 프로그램에 연결하지 못했습니다' }); });
           return;
         }
         if (d.type === 'slipDone') { agFetch('/slip/done').then(agTick).catch(function () {}); return; }
