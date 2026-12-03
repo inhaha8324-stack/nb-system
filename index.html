@@ -184,6 +184,17 @@
     .scan-box video { width: 100% !important; height: auto !important; display: block; }
     .scan-msg { color: #fff; text-align: center; font-size: 14px; padding: 14px 16px 22px; background: rgba(0,0,0,.6); line-height: 1.6; }
     .scan-msg.err { color: #ffb4b4; }
+    /* 품목 사진 바로 촬영 (v3.1): 통합 화면이 직접 카메라를 켜서 찍은 사진을 원자재로 넘김 — 폰 카메라 앱·앨범을 안 거침 */
+    .pcam { position: fixed; inset: 0; z-index: 101; background: #000; display: none; flex-direction: column; }
+    .pcam.on { display: flex; }
+    .pcam-box { flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .pcam-box video { max-width: 100%; max-height: 100%; display: block; }
+    .pcam-box .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
+    .pcam-box .flash.on { opacity: .7; transition: none; }
+    .pcam-bot { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 16px 16px 26px; background: rgba(0,0,0,.6); color: #fff; }
+    .pcam-shut { width: 70px; height: 70px; border-radius: 50%; border: 5px solid #fff; background: rgba(255,255,255,.25); cursor: pointer; }
+    .pcam-shut:active { background: #fff; }
+    .pcam-n { min-width: 90px; font-size: 13px; text-align: center; }
 
     @media (max-width: 760px) {
       .app { display: block; height: auto; }
@@ -302,6 +313,13 @@
     <div class="w"><div class="bh"><b id="bigTitle">실시간 작업 화면</b><button onclick="bigClose()">닫기</button></div><img id="bigImg" alt=""></div>
   </div>
 
+  <div class="pcam" id="pcam">
+    <div class="scan-top"><b id="pcamTitle">사진 촬영</b><button onclick="pcamClose()">다 찍었어요</button></div>
+    <div class="pcam-box"><video id="pcamVideo" playsinline muted autoplay></video><div class="flash" id="pcamFlash"></div></div>
+    <div class="scan-msg" id="pcamMsg">카메라 켜는 중...</div>
+    <div class="pcam-bot"><span class="pcam-n" id="pcamN">0장</span><button class="pcam-shut" id="pcamShut" onclick="pcamShot()" aria-label="찍기"></button><span class="pcam-n"></span></div>
+  </div>
+
   <div class="scan" id="scan">
     <div class="scan-top"><b id="scanTitle">바코드 스캔</b><button onclick="scanClose(true)">닫기</button></div>
     <div class="scan-box"><div id="scanView"></div></div>
@@ -309,7 +327,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.0 / 2026-12-03 GitHub';
+    var SHELL_BUILD = 'v3.1 / 2026-12-03 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -568,6 +586,65 @@
       if (st.q) {
         try { st.q.stop().then(function () { try { st.q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) {}
       }
+    }
+
+    var pcam = null;
+    function pcamPost(msg) {
+      if (!pcam) return;
+      var f = frames[pcam.app];
+      msg.nbShell = 1; msg.reqId = pcam.reqId;
+      if (f) postDeep(f.el.contentWindow, msg, 0);
+    }
+    function pcamStart(app, reqId, title) {
+      if (pcam) pcamClose();
+      pcam = { app: app, reqId: reqId, n: 0, stream: null };
+      document.getElementById('pcamTitle').textContent = '사진 촬영 · ' + (title || '');
+      document.getElementById('pcamN').textContent = '0장';
+      var msg = document.getElementById('pcamMsg');
+      msg.className = 'scan-msg'; msg.textContent = '카메라 켜는 중...';
+      document.getElementById('pcam').className = 'pcam on';
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+        msg.className = 'scan-msg err'; msg.textContent = '이 브라우저는 카메라를 못 열어요. 닫고 [사진 추가]로 올려 주세요.'; return;
+      }
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+        .then(function (stream) {
+          if (!pcam) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+          pcam.stream = stream;
+          var v = document.getElementById('pcamVideo');
+          v.srcObject = stream;
+          try { v.play(); } catch (e) {}
+          msg.textContent = '품목이 잘 보이게 맞추고 가운데 동그라미를 누르세요. 여러 장 연달아 찍어도 돼요.';
+        })
+        .catch(function (e) {
+          var m = String((e && (e.message || e.name)) || e);
+          if (/NotAllowed|Permission/i.test(m)) m = '카메라 권한이 막혀 있어요. 주소창 옆 설정에서 카메라를 허용해 주세요.';
+          msg.className = 'scan-msg err'; msg.textContent = m;
+        });
+    }
+    function pcamShot() {
+      if (!pcam || !pcam.stream) return;
+      var v = document.getElementById('pcamVideo');
+      var w = v.videoWidth, h = v.videoHeight;
+      if (!w || !h) return;
+      var k = Math.min(1, 1600 / Math.max(w, h));
+      var c = document.createElement('canvas');
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      var fl = document.getElementById('pcamFlash');
+      fl.className = 'flash on'; setTimeout(function () { fl.className = 'flash'; }, 60);
+      try { navigator.vibrate && navigator.vibrate(40); } catch (e) {}
+      pcam.n++;
+      document.getElementById('pcamN').textContent = pcam.n + '장 찍음';
+      pcamPost({ type: 'photoShot', data: c.toDataURL('image/jpeg', 0.88) });
+    }
+    function pcamClose() {
+      var p = pcam;
+      if (!p) return;
+      pcamPost({ type: 'photoCamClosed', n: p.n });
+      pcam = null;
+      if (p.stream) p.stream.getTracks().forEach(function (t) { t.stop(); });
+      var v = document.getElementById('pcamVideo'); v.srcObject = null;
+      document.getElementById('pcam').className = 'pcam';
     }
 
     var AG = { port: 0, token: '', ok: false, st: null, timer: null, open: false, key: '', lookups: {}, fail: 0, big: false, scr: false, last: null, closeT: null, showScreen: false };
@@ -872,8 +949,12 @@
         scanStart(d.app, d.reqId);
         return;
       }
+      if (d.type === 'photoCam') {
+        pcamStart(d.app, d.reqId, String(d.title || '').slice(0, 60));
+        return;
+      }
       if (d.type === 'ready') {
-        postDeep(f.el.contentWindow, { nbShell: 1, type: 'hello', liveScan: true }, 0);
+        postDeep(f.el.contentWindow, { nbShell: 1, type: 'hello', liveScan: true, photoCam: true }, 0);
         if (d.app === 'raw' && AG.ok) setTimeout(function () { postRaw({ type: 'agentOk', ok: true }); AG.key = ''; agBroadcast(); }, 300);
         if (d.app === 'buy') setTimeout(function () { var si = slipInfo(); si.type = 'slipStatus'; postBuy(si); }, 300);
         f.ready = true;
