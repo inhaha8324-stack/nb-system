@@ -309,7 +309,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v2.9 / 2026-12-01 GitHub';
+    var SHELL_BUILD = 'v3.0 / 2026-12-03 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -353,6 +353,20 @@
     ];
 
     var PHONE_TABS = [['raw', 'receive', 'inb', '불출'], ['raw', 'issue', 'out', '지급'], ['raw', 'items', 'box', '재고'], ['raw', 'log', 'book', '지급대장']];
+    /* 실무자 링크 (v3.0, 2026-12-03): 주소 끝 #s=개인열쇠 → 소모성 원자재만, 'ERP 저장 전용' 배포(누구나 접속, 열쇠로 확인)로 띄움.
+       열쇠가 맞는지·무엇을 할 수 있는지는 원자재 서버가 정함 (실무자 허용 목록, 모든 작업 기록). ?staff=1 이면 이 기기에 저장된 열쇠 */
+    var STAFFK = (function () {
+      if (VIEWK) return '';
+      var m = new RegExp('[#?&]s=([A-Za-z0-9]{20,})').exec(location.search + location.hash);
+      if (m) { try { localStorage.setItem('nbStaffKey', m[1]); } catch (e) {} return m[1]; }
+      if (new RegExp('[?&]staff=1').test(location.search)) { try { return localStorage.getItem('nbStaffKey') || ''; } catch (e) { return ''; } }
+      return '';
+    })();
+    var RAW_STAFF_EXEC = GAS + 'AKfycbyIDNtSzSz--WcGos_FOfK0WymRmJtw1xLUie2ZYSirNNIELzjLJkmBOEfmcyX4fkoN\u002Fexec';
+    if (STAFFK) {
+      APPS = APPS.filter(function (a) { return a.id === 'raw'; });
+      APPS[0].url = RAW_STAFF_EXEC + '?sk=' + STAFFK;
+    }
     if (VIEWK) {
       APPS.forEach(function (a) { a.url = VIEW_EXEC + '?app=' + a.id + '&k=' + VIEWK; });
       APPS.forEach(function (a) { a.pages = a.pages.filter(function (p) { return p[0] !== 'settings'; }); });   /* 보기 전용: 설정 화면 뺌 */
@@ -594,7 +608,25 @@
       msg.nbShell = 1;
       if (frames.raw && frames.raw.ready) postDeep(frames.raw.el.contentWindow, msg, 0);
     }
+    function agProbe(list) {
+      /* PC 여러 대 (v3.0): 원자재가 넘긴 대기 프로그램 목록 중 이 PC(127.0.0.1)에서 응답하는 것을 씀 (다른 PC 열쇠는 여기서 응답이 없음) */
+      var i = 0;
+      var next = function () {
+        if (i >= list.length) return;
+        var l = list[i++];
+        if (!l || !l.token) return next();
+        var ctl = window.AbortController ? new AbortController() : null;
+        var t = setTimeout(function () { if (ctl) ctl.abort(); }, 1500);
+        fetch('http:\u002F\u002F127.0.0.1:' + (Number(l.port) || 47613) + '/status?k=' + encodeURIComponent(l.token), { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+          .then(function (r) { clearTimeout(t); if (!r.ok) throw new Error('x'); return r.json(); })
+          .then(function () { agSet({ port: l.port, token: l.token }); })
+          .catch(function () { clearTimeout(t); next(); });
+      };
+      next();
+    }
     function agSet(link) {
+      if (link && link.links && link.links.length > 1) { if (!(AG.ok && link.links.some(function (x) { return x.token === AG.token; }))) agProbe(link.links); return; }
+      if (link && link.links && link.links.length === 1) link = link.links[0];
       if (!link || !link.token) return;
       if (AG.token === link.token && AG.ok) return;
       AG.port = Number(link.port) || 47613;
@@ -866,6 +898,7 @@
         return '<a href="' + a.url + '" target="_blank" rel="noopener">' + a.name + '</a>';
       }).join(' &middot; ');
       if (VIEWK) { var sm = document.querySelector('.logo small'); if (sm) sm.textContent = '보기 전용 (조회·검색만)'; }
+      if (STAFFK) { var sm2 = document.querySelector('.logo small'); if (sm2) sm2.textContent = '실무자 화면 (소모성 원자재)'; }
       document.getElementById('foot').innerHTML = (VIEWK ? '' : '<b>새 창으로 열기</b>' + links)
         + (PHONE ? '<a class="pmode" onclick="phoneSwitch(false)">PC 화면으로 보기</a>'
           : (store('nbPhone') === '0' ? '<a class="pmode" onclick="phoneSwitch(true)">폰 화면으로 보기</a>' : ''))
