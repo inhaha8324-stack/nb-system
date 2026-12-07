@@ -188,15 +188,7 @@
     .pcam { position: fixed; inset: 0; z-index: 101; background: #000; display: none; flex-direction: column; }
     .pcam.on { display: flex; }
     .pcam-box { flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-    .pcam-box video { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; object-fit: cover; display: block; transform: translate(-50%, -50%); }
-    .scan-top .cam-rot { margin-right: 4px; }
-    .cam-info { display: block; font-size: 11px; opacity: .6; margin-top: 2px; }
-    .pcam { transform-origin: 50% 50%; }
-    .cam-cover { position: fixed; inset: 0; z-index: 105; background: #000; display: none; align-items: center; justify-content: center; }
-    .cam-cover.on { display: flex; }
-    .cam-cover i { width: 40px; height: 40px; border: 3px solid rgba(255,255,255,.22); border-top-color: #fff; border-radius: 50%; animation: camSpin .8s linear infinite; }
-    @keyframes camSpin { to { transform: rotate(360deg); } }
-    .scan-box #scanView { transform-origin: 50% 50%; }
+    .pcam-box video { max-width: 100%; max-height: 100%; display: block; }
     .pcam-box .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
     .pcam-box .flash.on { opacity: .7; transition: none; }
     .pcam-bot { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 16px 16px 26px; background: rgba(0,0,0,.6); color: #fff; }
@@ -325,21 +317,21 @@
   </div>
 
   <div class="pcam" id="pcam">
-    <div class="scan-top"><b id="pcamTitle">사진 촬영</b><button class="cam-rot" onclick="pcamRot()" title="글자·버튼이 옆으로 누워 있으면 눌러 보세요 (이 폰에 기억)">&#8635; 글자 돌리기</button><button onclick="pcamClose()">다 찍었어요</button></div>
+    <div class="scan-top"><b id="pcamTitle">사진 촬영</b><button onclick="pcamClose()">다 찍었어요</button></div>
     <div class="pcam-box"><video id="pcamVideo" playsinline muted autoplay></video><div class="flash" id="pcamFlash"></div></div>
     <div class="scan-msg" id="pcamMsg">카메라 켜는 중...</div>
     <div class="pcam-bot"><span class="pcam-n" id="pcamN">0장</span><button class="pcam-shut" id="pcamShut" onclick="pcamShot()" aria-label="찍기"></button><span class="pcam-n"></span></div>
   </div>
 
-  <div class="cam-cover" id="camCover"><i></i></div>
   <div class="scan" id="scan">
-    <div class="scan-top"><b id="scanTitle">바코드 스캔</b><button class="cam-rot" onclick="scanRot()" title="글자·버튼이 옆으로 누워 있으면 눌러 보세요 (이 폰에 기억)">&#8635; 글자 돌리기</button><button onclick="scanClose(true)">닫기</button></div>
+    <div class="scan-top"><b id="scanTitle">바코드 스캔</b><button onclick="scanClose(true)">닫기</button></div>
     <div class="scan-box"><div id="scanView"></div></div>
     <div class="scan-msg" id="scanMsg">바코드나 QR 을 화면 가운데에 비춰 주세요</div>
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.14 / 2026-12-07 GitHub';
+    /* (v3.15, 2026-12-07) 사용자 요청: 오늘 고친 카메라(v3.2~v3.14)를 전부 되돌려 v3.1 카메라 그대로. 자판 처리(v3.13)만 남김 */
+    var SHELL_BUILD = 'v3.15 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -541,7 +533,6 @@
     if (window.visualViewport) window.visualViewport.addEventListener('resize', kbCheck);
     var scanState = null;
     var scanLib = null;
-    var scanStopP = null;
 
     function loadScanLib() {
       if (window.Html5Qrcode) return Promise.resolve();
@@ -567,255 +558,47 @@
 
     function scanStart(app, reqId) {
       if (scanState) scanClose(true);
-      camSenStart();
-      camFlush();
-      camNote();
-      camTurn(document.getElementById('scan'), 0);
-      document.getElementById('scanView').style.transform = '';
       scanState = { app: app, reqId: reqId, q: null, done: false };
       var el = document.getElementById('scan');
       document.getElementById('scanMsg').className = 'scan-msg';
       document.getElementById('scanMsg').textContent = '카메라 켜는 중...';
       el.className = 'scan on';
-      camSettle(function () { return !scanState || scanState.started || scanState.failed; }, null, 15000);
-      var my = scanState;
-      /* (v3.13) 앞 스캐너 카메라가 완전히 꺼진 뒤에 켬 */
-      Promise.resolve(scanStopP).catch(function () {}).then(loadScanLib).then(function () { if (scanState === my) return scanRun(); }).catch(scanFail);
-    }
-    function scanRun() {
+      loadScanLib().then(function () {
         if (!scanState) return;
-        var my = scanState;
         var q = new Html5Qrcode('scanView', false);
         scanState.q = q;
-        scanState.portrait = camPortrait();
         var box = function (w, h) { var m = Math.min(w, h); return { width: Math.round(Math.min(w * 0.9, m * 1.2)), height: Math.round(m * 0.6) }; };
         return q.start({ facingMode: 'environment' },
-          { fps: 10, qrbox: box, videoConstraints: camConstraints(scanState.portrait), experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
-          function (text) { scanHit(my, text); },
+          { fps: 10, qrbox: box, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
+          function (text) {
+            if (!scanState || scanState.done) return;
+            scanState.done = true;
+            try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
+            scanReply({ text: String(text).trim() });
+            scanClose(false);
+          },
           function () {}
         ).then(function () {
           document.getElementById('scanMsg').textContent = '바코드나 QR 을 화면 가운데에 비춰 주세요';
-          if (scanState !== my) { try { q.stop().then(function () { try { q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) {} return; }
-          my.started = true;
-          scanRotApply();
-          setTimeout(scanRotApply, 300);
-          scanDetLoop(my);
         });
-    }
-    function scanHit(my, text) {
-        if (scanState !== my || my.done) return;
-        my.done = true;
-        try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
-        scanReply({ text: String(text).trim() });
-        scanClose(false);
-    }
-    /* (v3.14, 2026-12-07) 사용자: 카메라를 켜 둔 동안엔 못 읽고, 닫았다 다시 열면 화면이 뜨기도 전에 바로 읽힘.
-       원인(추정): html5-qrcode 는 켤 때의 화면 크기로 '읽을 영역'을 정해 두는데, 켠 직후 화면 방향 맞추기(camTurn·scanRotApply)로
-       화면 크기·방향이 바뀌면 그 영역이 실제 영상의 엉뚱한 곳을 가리킴 → 방향 맞추기 전(가림막 동안)에만 읽힘.
-       그래서 폰 내장 인식기(BarcodeDetector)로 영상 전체를 직접 읽는 것을 함께 돌림 (방향·크기 상관없음) */
-    function scanDetLoop(my) {
-        if (!('BarcodeDetector' in window) || my.det) return;
-        my.det = 1;
-        BarcodeDetector.getSupportedFormats().then(function (f) {
-          if (!f || !f.length || scanState !== my) return;
-          var det = new BarcodeDetector({ formats: f }), busy = false;
-          var tick = function () {
-            if (scanState !== my || my.done) return;
-            var v = document.querySelector('#scanView video');
-            if (!busy && v && v.readyState >= 2 && v.videoWidth) {
-              busy = true;
-              det.detect(v).then(function (r) { busy = false; if (r && r.length && r[0].rawValue) scanHit(my, r[0].rawValue); }).catch(function () { busy = false; });
-            }
-            setTimeout(tick, 150);
-          };
-          tick();
-        }).catch(function () {});
-    }
-    function scanFail(e) {
+      }).catch(function (e) {
         var m = String((e && (e.message || e.name)) || e);
         if (/NotAllowed|Permission/i.test(m)) m = '카메라 권한이 막혀 있어요. 브라우저 주소창 옆 설정에서 카메라를 허용해 주세요.';
         document.getElementById('scanMsg').className = 'scan-msg err';
         document.getElementById('scanMsg').textContent = m + ' (닫으면 사진 찍기 방식으로 바뀝니다)';
         if (scanState) scanState.failed = true;
-    }
-    /* 카메라 방향 (v3.2, 2026-12-07): 폴드를 펼쳐 세로로 들어도 카메라가 가로로만 뜸 → 화면이 세로면 세로 카메라를 달라고 하고,
-       폰을 돌리거나 펼치면 카메라를 다시 켬. 사진은 화면에 보이는 모양 그대로 잘라서 보냄 */
-    function camPortrait() { return window.innerHeight > window.innerWidth; }
-    /* (v3.5, 2026-12-07) 폴드 펼친 화면: 카메라를 켜면 안드로이드가 화면 전체를 가로로 돌리고 앱을 좁은 세로 창으로 줄임
-       ('카메라 호환 모드', 웹에서 못 끔). 사용자 확인: 이때 카메라 미리보기는 실제와 맞고 글자·버튼만 누워 보임.
-       → 호환 모드를 알아채면(screen.orientation 은 가로인데 창은 세로) 카메라 화면의 글자·버튼만 자동으로 돌리고
-         미리보기는 반대로 돌려 안드로이드가 준 그대로 둠. 돌릴 각도 = 평소 화면 각도와 지금 각도의 차이.
-       사진은 사용자 눈에 보이는 그대로 저장(원본을 -각도만큼 돌림). 자동 각도가 틀린 기기는 [↻ 글자 돌리기] 로 고치고 기억 */
-    /* (v3.6) 가로로 들고 켜면 화면 각도가 안 바뀌는데도 270도 돌려서 글자가 세로로 누웠음 → 카메라 켜기 전 화면 모양(camBase)을 기억해
-       가로였으면 안 돌림. 안드로이드가 화면을 돌리고 창을 줄이는 동안은 검은 가림막(camSettle)으로 덮고, 다 멈춘 뒤 한 번에 보여 줌.
-       켜져 있는 동안 창이 바뀌면 카메라를 다시 켜지 않고 배치만 바로 다시 함 */
-    var camNormal = 0, camBase = { portrait: true }, camChg = 0, camCv = 0, camDone = null;
-    function camAngle() {
-      if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
-      return typeof window.orientation === 'number' ? (window.orientation + 360) % 360 : 0;
-    }
-    function camCompat() { var t = (screen.orientation && screen.orientation.type) || ''; return /landscape/.test(t) && camPortrait(); }
-    function camNote() {
-      if (camCompat()) return;
-      var t = (screen.orientation && screen.orientation.type) || '';
-      camNormal = camAngle();
-      camBase = { portrait: t ? !/landscape/.test(t) : camPortrait() };
-    }
-    function camCover(on) { document.getElementById('camCover').className = on ? 'cam-cover on' : 'cam-cover'; }
-    function camFlush() { var d = camDone; camDone = null; camCv++; if (d) d(); camCover(false); }
-    function camSettle(ready, done, max, min) {
-      camFlush();
-      var my = ++camCv, t0 = Date.now(), t1 = 0;
-      camDone = done || null;
-      camCover(true);
-      (function tick() {
-        if (camCv !== my) return;
-        var now = Date.now();
-        if (!t1 && (ready() || now - t0 > max)) t1 = now;
-        if (!t1 || (now - camChg < 600 && now - t1 < 3000) || now - t1 < (min || 350)) { setTimeout(tick, 80); return; }
-        var d = camDone; camDone = null;
-        if (d) d();
-        camCover(false);
-      })();
-    }
-    function camUiKey() { return 'nbCamUi_' + (camCompat() ? 'c' : 'n'); }
-    /* (v3.11, 2026-12-07) 펼친 폴드: 카메라를 켜면 화면 방향 정보가 들고 있는 방향과 상관없이 같아서(v3.5~v3.9 실패) 기울기 센서로 정함.
-       사용자 측정: 가로로 들면 센서 Y+, 세로로 들면 X+. 글자 각도 = Y+ 0, X+ 270(v3.5 에서 세로가 맞았던 각도), Y- 180, X- 90.
-       틀리면 [↻ 글자 돌리기] 가 그 방향(X축/Y축)만 90도씩 보정하고 기억(nbCamOffX/Y). 폰을 돌리면 바로 다시 맞춤 */
-    function camBigScr() { return /Android/i.test(navigator.userAgent) && Math.min(screen.width || 0, screen.height || 0) >= 600; }
-    /* (v3.12) 사용자 확인: v3.11 은 세로 두 방향(왼쪽으로 돌림·오른쪽으로 돌림) 모두 거꾸로 → X+ 90, X- 270 로 바꿈 */
-    var CAM_SEN_R = { 'Y+': 0, 'X+': 90, 'Y-': 180, 'X-': 270 };
-    function camSenOff(k) { try { return Number(localStorage.getItem('nbCamOff' + k.charAt(0))) || 0; } catch (e) { return 0; } }
-    function camAuto() {
-      if (camBigScr() && camSenK) return (CAM_SEN_R[camSenK] + camSenOff(camSenK)) % 360;
-      try { var o = localStorage.getItem(camUiKey()); if (o !== null && o !== '') return Number(o) % 360; } catch (e) {}
-      if (!camCompat()) return 0;
-      var d = (camAngle() - camNormal + 360) % 360;
-      if (d) return (360 - d) % 360;
-      return camBase.portrait ? 270 : 0;
-    }
-    try { if (!localStorage.getItem('nbCamV312')) { localStorage.removeItem('nbCamOffX'); localStorage.removeItem('nbCamOffY'); localStorage.setItem('nbCamV312', '1'); } } catch (e) {}
-    try { if (!localStorage.getItem('nbCamV311')) { ['nbCamNative', 'nbCamRot_p', 'nbCamRot_l', 'nbCamRot_c', 'nbCamUi_c', 'nbCamUi_n'].forEach(function (k) { localStorage.removeItem(k); }); localStorage.setItem('nbCamV311', '1'); } } catch (e) {}
-    camNote();
-    /* (v3.10, 2026-12-07) 진단: 펼친 폴드는 카메라를 켜면 세로로 들든 가로로 들든 screen.orientation·창 크기가 똑같이 나옴(사용자 확인)
-       → 실제로 들고 있는 방향은 기울기 센서(devicemotion 중력, 기기 자체 기준)로 알 수 있는지 확인. 안내 글에 '센서 x,y 방향' 을 0.5초마다 표시 */
-    var camSen = null, camSenOn = false, camSenK = '', camSenT = null;
-    function camSenStart() {
-      if (camSenOn) return;
-      camSenOn = true;
-      window.addEventListener('devicemotion', function (e) {
-        var g = e.accelerationIncludingGravity;
-        if (!g || typeof g.x !== 'number' || typeof g.y !== 'number') return;
-        camSen = { x: g.x, y: g.y };
-        var ax = Math.abs(g.x), ay = Math.abs(g.y), k = '';
-        if (ay > 4 && ay - ax > 2.5) k = g.y > 0 ? 'Y+' : 'Y-';
-        else if (ax > 4 && ax - ay > 2.5) k = g.x > 0 ? 'X+' : 'X-';
-        if (!k || k === camSenK) { clearTimeout(camSenT); camSenT = null; return; }
-        if (!camSenK) { camSenK = k; camSenApply(); return; }
-        if (camSenT) return;
-        camSenT = setTimeout(function () { camSenT = null; camSenK = k; camSenApply(); }, 250);
       });
     }
-    function camSenApply() {
-      if (!camBigScr()) return;
-      if (pcam) pcamLayout();
-      if (scanState && scanState.q) scanRotApply();
-    }
-    if (camBigScr()) camSenStart();
-    function camSenTxt() {
-      if (!camSen) return '센서 없음';
-      var x = camSen.x, y = camSen.y, d = Math.abs(y) >= Math.abs(x) ? (y > 0 ? 'Y+' : 'Y-') : (x > 0 ? 'X+' : 'X-');
-      return '센서 ' + x.toFixed(1) + ',' + y.toFixed(1) + ' ' + d + (camSenK ? '(' + camSenK + ')' : '');
-    }
-    setInterval(function () {
-      var sp, v;
-      if (pcam) { sp = document.querySelector('#pcamMsg .cam-info'); v = document.getElementById('pcamVideo'); if (sp) sp.textContent = camInfo(v, pcam.rot); }
-      if (scanState) { sp = document.querySelector('#scanMsg .cam-info'); v = document.querySelector('#scanView video'); if (sp && v) sp.textContent = camInfo(v, scanState.rot); }
-    }, 500);
-    function camInfo(v, r) {
-      return '카메라 ' + (v.videoWidth || 0) + '\u00D7' + (v.videoHeight || 0) + ' \u00B7 화면 ' + window.innerWidth + '\u00D7' + window.innerHeight
-        + ' \u00B7 ' + ((screen.orientation && screen.orientation.type) || '-') + ' ' + camAngle() + '/' + camNormal + (camBase.portrait ? 'P' : 'L') + (r ? ' \u00B7 글자 ' + r + '\u00B0' : '') + ' \u00B7 ' + camSenTxt();
-    }
-    function camTurn(el, r) {
-      if (!r) { el.style.inset = ''; el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = ''; el.style.transform = ''; return; }
-      var side = r % 180 !== 0;
-      el.style.inset = 'auto'; el.style.left = '50%'; el.style.top = '50%';
-      el.style.width = (side ? window.innerHeight : window.innerWidth) + 'px';
-      el.style.height = (side ? window.innerWidth : window.innerHeight) + 'px';
-      el.style.transform = 'translate(-50%, -50%) rotate(' + r + 'deg)';
-    }
-    function camUiBump(cur) {
-      if (camBigScr() && camSenK) {
-        var a = camSenK.charAt(0);
-        try { localStorage.setItem('nbCamOff' + a, String((camSenOff(camSenK) + 90) % 360)); } catch (e) {}
-        return;
-      }
-      camUiNext(cur);
-    }
-    function camUiNext(cur) {
-      var r = ((cur || 0) + 90) % 360;
-      try { localStorage.setItem(camUiKey(), String(r)); } catch (e) {}
-      return r;
-    }
-    function camHide(el, base) {
-      camSettle(function () { return !camCompat(); }, function () { camTurn(el, 0); el.className = base; }, 2500, 200);
-    }
-    function scanRot() { if (!scanState) return; camUiBump(scanState.rot); scanRotApply(); }
-    function scanRotApply() {
-      if (!scanState) return;
-      var r = scanState.rot = camAuto();
-      camTurn(document.getElementById('scan'), r);
-      var sv = document.getElementById('scanView'), box = document.querySelector('.scan-box');
-      if (r % 180 && sv.offsetWidth && sv.offsetHeight) {
-        var k = Math.min(box.clientWidth / sv.offsetHeight, box.clientHeight / sv.offsetWidth, 1.6);
-        sv.style.transform = 'rotate(' + (360 - r) + 'deg) scale(' + k.toFixed(3) + ')';
-      } else sv.style.transform = r ? 'rotate(' + (360 - r) + 'deg)' : '';
-      var v = document.querySelector('#scanView video'), m = document.getElementById('scanMsg');
-      if (v && m && m.className === 'scan-msg') m.innerHTML = '바코드나 QR 을 화면 가운데에 비춰 주세요<span class="cam-info">' + camInfo(v, r) + '</span>';
-    }
-    function pcamRot() { if (!pcam) return; camUiBump(pcam.rot); pcamLayout(); }
-    function pcamLayout() {
-      if (!pcam) return;
-      var r = pcam.rot = camAuto();
-      camTurn(document.getElementById('pcam'), r);
-      var v = document.getElementById('pcamVideo'), box = v.parentNode, side = r % 180 !== 0, bw = box.clientWidth, bh = box.clientHeight;
-      if (r) {
-        v.style.width = (side ? bh : bw) + 'px'; v.style.height = (side ? bw : bh) + 'px';
-        v.style.transform = 'translate(-50%, -50%) rotate(' + (360 - r) + 'deg)';
-      } else { v.style.width = ''; v.style.height = ''; v.style.transform = ''; }
-      var m = document.getElementById('pcamMsg');
-      if (m && m.className === 'scan-msg' && v.videoWidth) m.innerHTML = '품목이 잘 보이게 맞추고 가운데 동그라미를 누르세요. 여러 장 연달아 찍어도 돼요.<span class="cam-info">' + camInfo(v, r) + '</span>';
-    }
-    function camConstraints(portrait) {
-      return { facingMode: { ideal: 'environment' }, width: { ideal: portrait ? 1080 : 1920 }, height: { ideal: portrait ? 1920 : 1080 }, aspectRatio: { ideal: portrait ? 9 / 16 : 16 / 9 } };
-    }
-    var camRotT = null;
-    function camOnChange() {
-      camChg = Date.now();
-      if (!pcam && !scanState) { if (!camDone) camNote(); return; }
-      if (pcam) pcamLayout();
-      if (scanState && scanState.q) scanRotApply();
-      clearTimeout(camRotT);
-      camRotT = setTimeout(function () {
-        if (camDone || camCompat() || !scanState || !scanState.q || scanState.done || scanState.portrait === camPortrait()) return;
-        var q = scanState.q, my = scanState; scanState.q = null;
-        try { scanStopP = q.stop().then(function () { try { q.clear(); } catch (e) {} if (scanState === my) { var pr = scanRun(); if (pr) pr.catch(scanFail); } }).catch(function () {}); } catch (e) {}
-      }, 700);
-    }
-    window.addEventListener('resize', camOnChange);
-    try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', camOnChange); } catch (e) {}
 
     function scanClose(cancel) {
       var st = scanState;
       if (!st) return;
       if (cancel) scanReply(st.failed ? { error: 'camera' } : { cancel: true });
       scanState = null;
+      document.getElementById('scan').className = 'scan';
       if (st.q) {
-        try { scanStopP = st.q.stop().then(function () { try { st.q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) { scanStopP = null; }
+        try { st.q.stop().then(function () { try { st.q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) {}
       }
-      document.getElementById('scanMsg').className = 'scan-msg';
-      document.getElementById('scanMsg').textContent = '카메라 끄는 중...';
-      camHide(document.getElementById('scan'), 'scan');
     }
 
     var pcam = null;
@@ -827,48 +610,28 @@
     }
     function pcamStart(app, reqId, title) {
       if (pcam) pcamClose();
-      camSenStart();
-      camFlush();
-      camNote();
-      camTurn(document.getElementById('pcam'), 0);
       pcam = { app: app, reqId: reqId, n: 0, stream: null };
       document.getElementById('pcamTitle').textContent = '사진 촬영 · ' + (title || '');
       document.getElementById('pcamN').textContent = '0장';
       var msg = document.getElementById('pcamMsg');
       msg.className = 'scan-msg'; msg.textContent = '카메라 켜는 중...';
       document.getElementById('pcam').className = 'pcam on';
-      var pv = document.getElementById('pcamVideo');
-      camSettle(function () { return !pcam || pcam.failed || pv.videoWidth > 0; }, null, 15000);
       if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-        pcam.failed = true;
         msg.className = 'scan-msg err'; msg.textContent = '이 브라우저는 카메라를 못 열어요. 닫고 [사진 추가]로 올려 주세요.'; return;
       }
-      pcamOpen();
-    }
-    function pcamFlip() { if (!pcam) return; pcam.flip = !pcam.flip; pcamOpen(); }
-    function pcamOpen() {
-      if (!pcam) return;
-      var msg = document.getElementById('pcamMsg');
-      if (pcam.stream) { pcam.stream.getTracks().forEach(function (t) { t.stop(); }); pcam.stream = null; }
-      var p = camPortrait();
-      pcam.portrait = p;
-      var my = pcam, tok = pcam.tok = (pcam.tok || 0) + 1;
-      navigator.mediaDevices.getUserMedia({ video: camConstraints(pcam.flip ? !p : p), audio: false })
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
         .then(function (stream) {
-          if (!pcam || pcam !== my || pcam.tok !== tok) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+          if (!pcam) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
           pcam.stream = stream;
           var v = document.getElementById('pcamVideo');
-          v.onloadedmetadata = function () { pcamLayout(); };
           v.srcObject = stream;
           try { v.play(); } catch (e) {}
           msg.textContent = '품목이 잘 보이게 맞추고 가운데 동그라미를 누르세요. 여러 장 연달아 찍어도 돼요.';
-          pcamLayout();
         })
         .catch(function (e) {
           var m = String((e && (e.message || e.name)) || e);
           if (/NotAllowed|Permission/i.test(m)) m = '카메라 권한이 막혀 있어요. 주소창 옆 설정에서 카메라를 허용해 주세요.';
           msg.className = 'scan-msg err'; msg.textContent = m;
-          if (pcam) pcam.failed = true;
         });
     }
     function pcamShot() {
@@ -876,19 +639,10 @@
       var v = document.getElementById('pcamVideo');
       var w = v.videoWidth, h = v.videoHeight;
       if (!w || !h) return;
-      var r = (360 - (pcam.rot || 0)) % 360, side = r % 180 !== 0;
-      var bw = v.clientWidth || w, bh = v.clientHeight || h;
-      var sx = 0, sy = 0, sw = w, sh = h;
-      if (w / h > bw / bh) { sw = Math.round(h * bw / bh); sx = Math.round((w - sw) / 2); }
-      else { sh = Math.round(w * bh / bw); sy = Math.round((h - sh) / 2); }
-      var k = Math.min(1, 1600 / Math.max(sw, sh));
-      var cw = Math.round(sw * k), ch = Math.round(sh * k);
+      var k = Math.min(1, 1600 / Math.max(w, h));
       var c = document.createElement('canvas');
-      c.width = side ? ch : cw; c.height = side ? cw : ch;
-      var g = c.getContext('2d');
-      g.translate(c.width / 2, c.height / 2);
-      if (r) g.rotate(r * Math.PI / 180);
-      g.drawImage(v, sx, sy, sw, sh, -cw / 2, -ch / 2, cw, ch);
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
       var fl = document.getElementById('pcamFlash');
       fl.className = 'flash on'; setTimeout(function () { fl.className = 'flash'; }, 60);
       try { navigator.vibrate && navigator.vibrate(40); } catch (e) {}
@@ -903,8 +657,7 @@
       pcam = null;
       if (p.stream) p.stream.getTracks().forEach(function (t) { t.stop(); });
       var v = document.getElementById('pcamVideo'); v.srcObject = null;
-      var m = document.getElementById('pcamMsg'); m.className = 'scan-msg'; m.textContent = '카메라 끄는 중...';
-      camHide(document.getElementById('pcam'), 'pcam');
+      document.getElementById('pcam').className = 'pcam';
     }
 
     var AG = { port: 0, token: '', ok: false, st: null, timer: null, open: false, key: '', lookups: {}, fail: 0, big: false, scr: false, last: null, closeT: null, showScreen: false };
