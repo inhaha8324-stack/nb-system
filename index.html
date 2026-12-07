@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>제조본부 통합관리 시스템</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -184,6 +184,8 @@
     .scan-box video { width: 100% !important; height: auto !important; display: block; }
     .scan-msg { color: #fff; text-align: center; font-size: 14px; padding: 14px 16px 22px; background: rgba(0,0,0,.6); line-height: 1.6; }
     .scan-msg.err { color: #ffb4b4; }
+    .scan-msg .scan-diag { display: block; font-size: 11px; opacity: .65; margin-top: 2px; }
+    #scanFrame { position: fixed; left: -9999px; top: 0; width: 10px; height: 10px; overflow: hidden; }
     /* 품목 사진 바로 촬영 (v3.1): 통합 화면이 직접 카메라를 켜서 찍은 사진을 원자재로 넘김 — 폰 카메라 앱·앨범을 안 거침 */
     .pcam { position: fixed; inset: 0; z-index: 101; background: #000; display: none; flex-direction: column; }
     .pcam.on { display: flex; }
@@ -236,9 +238,6 @@
     body.phone .tabbar button.on { color: var(--accent); }
     body.phone .tabbar button.in { color: var(--text); }
     body.phone .tabbar button.in.on { color: var(--accent); }
-    /* (v3.13) 자판이 올라와 있으면 아래 탭바를 숨기고 그 자리까지 앱 화면으로 */
-    body.phone.kb .tabbar { display: none; }
-    body.phone.kb main { bottom: 0; }
     body.phone .erpbox, body.phone .dhandle { display: none !important; }
     .ro-chip { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--warn); background: var(--warn-soft); padding: 3px 9px; border-radius: 99px; }
     .pmode { display: block; margin-top: 8px; color: var(--accent); font-weight: 600; cursor: pointer; }
@@ -330,8 +329,7 @@
   </div>
 
   <script>
-    /* (v3.15, 2026-12-07) 사용자 요청: 오늘 고친 카메라(v3.2~v3.14)를 전부 되돌려 v3.1 카메라 그대로. 자판 처리(v3.13)만 남김 */
-    var SHELL_BUILD = 'v3.16 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.17 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -522,15 +520,6 @@
       menu();
     }
 
-    /* (v3.13) 자판 감지: 같은 폭에서 창 높이가 가장 컸을 때보다 25% 넘게 줄면 자판이 올라온 것 */
-    var kbMax = {};
-    function kbCheck() {
-      var w = window.innerWidth, h = window.innerHeight;
-      if (!kbMax[w] || h > kbMax[w]) kbMax[w] = h;
-      document.body.classList.toggle('kb', h < kbMax[w] * 0.75);
-    }
-    window.addEventListener('resize', kbCheck);
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', kbCheck);
     var scanState = null;
     var scanLib = null;
 
@@ -556,74 +545,102 @@
       if (f) postDeep(f.el.contentWindow, msg, 0);
     }
 
-    /* (v3.16, 2026-12-07) 펼친 폴드: 카메라를 켜면 안드로이드가 창 크기를 바꿈(카메라 호환 모드).
-       html5-qrcode 는 켤 때 화면 크기로 '읽을 영역'을 정해 두므로 창이 바뀐 뒤엔 엉뚱한 곳을 읽어 못 읽음.
-       사용자 확인: 접으면 읽힘, 펼치면 못 읽음, 닫고 다시 열면 바로 읽힘(= 바뀐 크기로 새로 켜서).
-       → 켠 뒤 미리보기 크기가 바뀌면 스캐너를 자동으로 껐다 다시 켬 (닫고 다시 여는 것과 같음). 화면 회전은 안 함 */
-    var scanStopP = null;
     function scanStart(app, reqId) {
       if (scanState) scanClose(true);
-      var my = scanState = { app: app, reqId: reqId, q: null, done: false, restarts: 0 };
+      scanState = { app: app, reqId: reqId, q: null, done: false };
       var el = document.getElementById('scan');
       document.getElementById('scanMsg').className = 'scan-msg';
       document.getElementById('scanMsg').textContent = '카메라 켜는 중...';
       el.className = 'scan on';
-      Promise.resolve(scanStopP).catch(function () {}).then(loadScanLib).then(function () { return scanRun(my); }).catch(function (e) {
+      var my = scanState;
+      Promise.resolve(scanStopP).catch(function () {}).then(loadScanLib).then(function () {
         if (scanState !== my) return;
+        var q = new Html5Qrcode('scanView', false);
+        scanState.q = q;
+        var box = function (w, h) { var m = Math.min(w, h); return { width: Math.round(Math.min(w * 0.9, m * 1.2)), height: Math.round(m * 0.6) }; };
+        return q.start({ facingMode: 'environment' },
+          { fps: 10, qrbox: box, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
+          function (text) { scanHit(my, text); },
+          function () {}
+        ).then(function () {
+          if (scanState !== my) return;
+          document.getElementById('scanMsg').textContent = '바코드나 QR 을 화면 가운데에 비춰 주세요';
+          scanLoop(my);
+        });
+      }).catch(function (e) {
         var m = String((e && (e.message || e.name)) || e);
         if (/NotAllowed|Permission/i.test(m)) m = '카메라 권한이 막혀 있어요. 브라우저 주소창 옆 설정에서 카메라를 허용해 주세요.';
         document.getElementById('scanMsg').className = 'scan-msg err';
         document.getElementById('scanMsg').textContent = m + ' (닫으면 사진 찍기 방식으로 바뀝니다)';
-        my.failed = true;
+        if (scanState) scanState.failed = true;
       });
     }
-    function scanSize() {
-      var v = document.querySelector('#scanView video');
-      return v ? v.clientWidth + 'x' + v.clientHeight + '/' + v.videoWidth + 'x' + v.videoHeight : '';
+
+    /* (v3.17, 2026-12-07) 펼친 폴드에서 바코드가 안 읽힘 (접으면 읽힘). 카메라 코드는 v3.1(오늘 수정 전) 그대로 두고
+       '두 번째 읽기'만 더함: 0.3초마다 카메라 영상 한 장을 화면 배치와 상관없이 통째로 떠서
+       ① 폰 내장 인식기(BarcodeDetector) ② html5-qrcode 사진 읽기(전체 / 가운데 확대 / 90도 회전 번갈아) 로 읽음.
+       기존 읽기와 둘 중 먼저 읽힌 값을 씀. 아래 작은 글씨 = 진단 (내장 인식기 유무, 영상 크기, 시도 횟수) */
+    var scanStopP = null;
+    function scanHit(my, text) {
+      if (scanState !== my || my.done) return;
+      my.done = true;
+      try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
+      scanReply({ text: String(text).trim() });
+      scanClose(false);
     }
-    function scanRun(my) {
-      if (scanState !== my) return;
-      var q = new Html5Qrcode('scanView', false);
-      my.q = q;
-      var box = function (w, h) { var m = Math.min(w, h); return { width: Math.round(Math.min(w * 0.9, m * 1.2)), height: Math.round(m * 0.6) }; };
-      return q.start({ facingMode: 'environment' },
-        { fps: 10, qrbox: box, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
-        function (text) {
-          if (scanState !== my || my.done) return;
-          my.done = true;
-          try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
-          scanReply({ text: String(text).trim() });
-          scanClose(false);
-        },
-        function () {}
-      ).then(function () {
-        if (scanState !== my || my.q !== q) { try { q.stop().then(function () { try { q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) {} return; }
-        document.getElementById('scanMsg').textContent = '바코드나 QR 을 화면 가운데에 비춰 주세요';
-        my.size = '';
-        my.sizeAt = Date.now();
-        scanWatch(my, q);
-      });
-    }
-    /* 켠 뒤 0.4초마다 미리보기 크기를 봄. 처음 1초 안에 자리 잡은 크기를 기준으로, 그 뒤 바뀌어 0.8초 그대로면 다시 켬 (최대 4번) */
-    function scanWatch(my, q) {
-      var base = '', seen = '', seenAt = 0;
-      var tick = function () {
-        if (scanState !== my || my.q !== q || my.done) return;
-        var z = scanSize(), now = Date.now();
-        if (z !== seen) { seen = z; seenAt = now; }
-        if (!base) { if (z && now - my.sizeAt > 1000 && now - seenAt > 600) base = z; }
-        else if (z && z !== base && now - seenAt > 800 && my.restarts < 4) { scanRestart(my); return; }
-        setTimeout(tick, 400);
+    function scanLoop(my) {
+      if (!document.getElementById('scanFrame')) { var d = document.createElement('div'); d.id = 'scanFrame'; document.body.appendChild(d); }
+      var det = null, detTxt = '내장 인식기 확인 중', n = 0, busy = false, cv = document.createElement('canvas');
+      if ('BarcodeDetector' in window) {
+        BarcodeDetector.getSupportedFormats().then(function (f) {
+          if (f && f.length) { det = new BarcodeDetector({ formats: f }); detTxt = '내장 인식기 O'; } else detTxt = '내장 인식기 형식 없음';
+        }).catch(function () { detTxt = '내장 인식기 오류'; });
+      } else detTxt = '내장 인식기 없음';
+      /* 소모성 원자재 사진 읽기와 같은 변형: 회색 배경이면 원본으로는 못 읽고 가운데를 잘라 흑백으로 바꾸면 읽힘 (2026-11-20 재현). 세로 바코드용 90도 회전 */
+      var VARS = [[1, '', 0], [0.6, 'bin', 0], [0.6, 'bin', 90], [1, 'bin', 0], [0.8, 'bin', 90], [0.6, '', 0], [1, '', 90], [0.4, 'bin', 0]];
+      var grab = function (v, vr) {
+        var vw = v.videoWidth, vh = v.videoHeight, c = vr[0], rot = vr[2] === 90;
+        var sw = vw * c, sh = vh * c, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+        var k = Math.min(1, 1280 / Math.max(sw, sh)), w = Math.round(sw * k), h = Math.round(sh * k);
+        cv.width = rot ? h : w; cv.height = rot ? w : h;
+        var x = cv.getContext('2d', { willReadFrequently: true });
+        x.setTransform(1, 0, 0, 1, 0, 0);
+        if (rot) { x.translate(cv.width / 2, cv.height / 2); x.rotate(Math.PI / 2); x.drawImage(v, sx, sy, sw, sh, -w / 2, -h / 2, w, h); x.setTransform(1, 0, 0, 1, 0, 0); }
+        else x.drawImage(v, sx, sy, sw, sh, 0, 0, w, h);
+        if (vr[1] === 'bin') {
+          var d = x.getImageData(0, 0, cv.width, cv.height), px = d.data, cnt = px.length / 4, hist = new Uint32Array(256), gr = new Uint8Array(cnt), i, acc = 0, lo = 0, hi = 255;
+          for (i = 0; i < cnt; i++) { gr[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000; hist[gr[i]]++; }
+          for (i = 0; i < 256; i++) { acc += hist[i]; if (acc >= cnt * 0.02) { lo = i; break; } }
+          acc = 0; for (i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= cnt * 0.02) { hi = i; break; } }
+          var th = (lo + hi) / 2;
+          for (i = 0; i < cnt; i++) { var z = gr[i] < th ? 0 : 255; px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = z; }
+          x.putImageData(d, 0, 0);
+        }
+        return new Promise(function (ok) { cv.toBlob(function (b) { ok(b ? new File([b], 'f.png', { type: 'image/png' }) : null); }, 'image/png'); });
       };
-      setTimeout(tick, 400);
-    }
-    function scanRestart(my) {
-      var q = my.q;
-      if (!q || scanState !== my) return;
-      my.restarts++;
-      my.q = null;
-      var p = scanStopP = q.stop().then(function () { try { q.clear(); } catch (e) {} }).catch(function () {});
-      p.then(function () { if (scanState === my && !my.done) { var r = scanRun(my); if (r) r.catch(function () {}); } });
+      var once = function (v) {
+        var vr = VARS[n % VARS.length];
+        var p = det && n % 2 ? det.detect(v).then(function (r) { return r && r.length && r[0].rawValue ? r[0].rawValue : null; }).catch(function () { return null; }) : Promise.resolve(null);
+        return p.then(function (t) {
+          if (t || scanState !== my || my.done) return t;
+          return grab(v, vr).then(function (f) {
+            if (!f || scanState !== my || my.done) return null;
+            return new Html5Qrcode('scanFrame', false).scanFile(f, false).then(function (t2) { return t2; }, function () { return null; });
+          });
+        });
+      };
+      var tick = function () {
+        if (scanState !== my || my.done) return;
+        var v = document.querySelector('#scanView video');
+        if (!busy && v && v.readyState >= 2 && v.videoWidth) {
+          busy = true; n++;
+          once(v).then(function (t) { busy = false; if (t) scanHit(my, t); }, function () { busy = false; });
+        }
+        var m = document.getElementById('scanMsg');
+        if (m && m.className === 'scan-msg' && v) m.innerHTML = '바코드나 QR 을 화면 가운데에 비춰 주세요<span class="scan-diag">' + detTxt + ' · 영상 ' + v.videoWidth + '×' + v.videoHeight + ' · 화면 ' + window.innerWidth + '×' + window.innerHeight + ' · 확인 ' + n + '번</span>';
+        setTimeout(tick, 200);
+      };
+      setTimeout(tick, 200);
     }
 
     function scanClose(cancel) {
@@ -633,8 +650,7 @@
       scanState = null;
       document.getElementById('scan').className = 'scan';
       if (st.q) {
-        var q = st.q; st.q = null;
-        try { scanStopP = q.stop().then(function () { try { q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) { scanStopP = null; }
+        try { scanStopP = st.q.stop().then(function () { try { st.q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) { scanStopP = null; }
       }
     }
 
