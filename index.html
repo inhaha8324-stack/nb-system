@@ -336,7 +336,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.9 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.10 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -554,6 +554,7 @@
 
     function scanStart(app, reqId) {
       if (scanState) scanClose(true);
+      camSenStart();
       camFlush();
       camNote();
       camTurn(document.getElementById('scan'), 0);
@@ -646,9 +647,30 @@
     }
     try { ['nbCamNative', 'nbCamRot_p', 'nbCamRot_l', 'nbCamRot_c'].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
     camNote();
+    /* (v3.10, 2026-12-07) 진단: 펼친 폴드는 카메라를 켜면 세로로 들든 가로로 들든 screen.orientation·창 크기가 똑같이 나옴(사용자 확인)
+       → 실제로 들고 있는 방향은 기울기 센서(devicemotion 중력, 기기 자체 기준)로 알 수 있는지 확인. 안내 글에 '센서 x,y 방향' 을 0.5초마다 표시 */
+    var camSen = null, camSenOn = false;
+    function camSenStart() {
+      if (camSenOn) return;
+      camSenOn = true;
+      window.addEventListener('devicemotion', function (e) {
+        var g = e.accelerationIncludingGravity;
+        if (g && typeof g.x === 'number' && typeof g.y === 'number') camSen = { x: g.x, y: g.y };
+      });
+    }
+    function camSenTxt() {
+      if (!camSen) return '센서 없음';
+      var x = camSen.x, y = camSen.y, d = Math.abs(y) >= Math.abs(x) ? (y > 0 ? 'Y+' : 'Y-') : (x > 0 ? 'X+' : 'X-');
+      return '센서 ' + x.toFixed(1) + ',' + y.toFixed(1) + ' ' + d;
+    }
+    setInterval(function () {
+      var sp, v;
+      if (pcam) { sp = document.querySelector('#pcamMsg .cam-info'); v = document.getElementById('pcamVideo'); if (sp) sp.textContent = camInfo(v, pcam.rot); }
+      if (scanState) { sp = document.querySelector('#scanMsg .cam-info'); v = document.querySelector('#scanView video'); if (sp && v) sp.textContent = camInfo(v, scanState.rot); }
+    }, 500);
     function camInfo(v, r) {
       return '카메라 ' + (v.videoWidth || 0) + '\u00D7' + (v.videoHeight || 0) + ' \u00B7 화면 ' + window.innerWidth + '\u00D7' + window.innerHeight
-        + ' \u00B7 ' + ((screen.orientation && screen.orientation.type) || '-') + ' ' + camAngle() + '/' + camNormal + (camBase.portrait ? 'P' : 'L') + (r ? ' \u00B7 글자 ' + r + '\u00B0' : '');
+        + ' \u00B7 ' + ((screen.orientation && screen.orientation.type) || '-') + ' ' + camAngle() + '/' + camNormal + (camBase.portrait ? 'P' : 'L') + (r ? ' \u00B7 글자 ' + r + '\u00B0' : '') + ' \u00B7 ' + camSenTxt();
     }
     function camTurn(el, r) {
       if (!r) { el.style.inset = ''; el.style.left = ''; el.style.top = ''; el.style.width = ''; el.style.height = ''; el.style.transform = ''; return; }
@@ -733,6 +755,7 @@
     }
     function pcamStart(app, reqId, title) {
       if (pcam) pcamClose();
+      camSenStart();
       camFlush();
       camNote();
       camTurn(document.getElementById('pcam'), 0);
