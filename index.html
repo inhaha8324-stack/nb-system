@@ -329,7 +329,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.17 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.18 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -700,7 +700,7 @@
       fl.className = 'flash on'; setTimeout(function () { fl.className = 'flash'; }, 60);
       try { navigator.vibrate && navigator.vibrate(40); } catch (e) {}
       pcam.n++;
-      document.getElementById('pcamN').textContent = pcam.n + '장 찍음';
+      document.getElementById('pcamN').textContent = pcam.n + '장 찍음' + (pcam.saved != null ? ' · ' + pcam.saved + '장 저장' : '');
       pcamPost({ type: 'photoShot', data: c.toDataURL('image/jpeg', 0.88) });
     }
     function pcamClose() {
@@ -1013,6 +1013,15 @@
       }
       if (d.type === 'scan') {
         scanStart(d.app, d.reqId);
+        return;
+      }
+      /* (v3.18) 앱이 사진 한 장 저장할 때마다 알려 줌 → 카메라 화면에 'N장 찍음 · M장 저장', 실패면 빨간 글씨 */
+      if (d.type === 'photoSaved') {
+        if (pcam && d.app === pcam.app && d.reqId === pcam.reqId) {
+          pcam.saved = d.saved || 0;
+          document.getElementById('pcamN').textContent = pcam.n + '장 찍음 · ' + pcam.saved + '장 저장';
+          if (d.error) { var pm = document.getElementById('pcamMsg'); pm.className = 'scan-msg err'; pm.textContent = '사진 저장 실패: ' + String(d.error).slice(0, 120); }
+        }
         return;
       }
       if (d.type === 'photoCam') {
