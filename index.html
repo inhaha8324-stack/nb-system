@@ -188,7 +188,8 @@
     .pcam { position: fixed; inset: 0; z-index: 101; background: #000; display: none; flex-direction: column; }
     .pcam.on { display: flex; }
     .pcam-box { flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-    .pcam-box video { max-width: 100%; max-height: 100%; display: block; }
+    .pcam-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .scan-top .cam-rot { margin-left: auto; margin-right: 8px; }
     .pcam-box .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
     .pcam-box .flash.on { opacity: .7; transition: none; }
     .pcam-bot { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 16px 16px 26px; background: rgba(0,0,0,.6); color: #fff; }
@@ -314,7 +315,7 @@
   </div>
 
   <div class="pcam" id="pcam">
-    <div class="scan-top"><b id="pcamTitle">사진 촬영</b><button onclick="pcamClose()">다 찍었어요</button></div>
+    <div class="scan-top"><b id="pcamTitle">사진 촬영</b><button class="cam-rot" onclick="pcamFlip()" title="카메라 화면이 옆으로 누워 있으면 눌러 보세요">가로·세로 바꾸기</button><button onclick="pcamClose()">다 찍었어요</button></div>
     <div class="pcam-box"><video id="pcamVideo" playsinline muted autoplay></video><div class="flash" id="pcamFlash"></div></div>
     <div class="scan-msg" id="pcamMsg">카메라 켜는 중...</div>
     <div class="pcam-bot"><span class="pcam-n" id="pcamN">0장</span><button class="pcam-shut" id="pcamShut" onclick="pcamShot()" aria-label="찍기"></button><span class="pcam-n"></span></div>
@@ -327,7 +328,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.1 / 2026-12-03 GitHub';
+    var SHELL_BUILD = 'v3.2 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -550,13 +551,16 @@
       document.getElementById('scanMsg').className = 'scan-msg';
       document.getElementById('scanMsg').textContent = '카메라 켜는 중...';
       el.className = 'scan on';
-      loadScanLib().then(function () {
+      loadScanLib().then(scanRun).catch(scanFail);
+    }
+    function scanRun() {
         if (!scanState) return;
         var q = new Html5Qrcode('scanView', false);
         scanState.q = q;
+        scanState.portrait = camPortrait();
         var box = function (w, h) { var m = Math.min(w, h); return { width: Math.round(Math.min(w * 0.9, m * 1.2)), height: Math.round(m * 0.6) }; };
         return q.start({ facingMode: 'environment' },
-          { fps: 10, qrbox: box, experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
+          { fps: 10, qrbox: box, videoConstraints: camConstraints(scanState.portrait), experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
           function (text) {
             if (!scanState || scanState.done) return;
             scanState.done = true;
@@ -568,14 +572,32 @@
         ).then(function () {
           document.getElementById('scanMsg').textContent = '바코드나 QR 을 화면 가운데에 비춰 주세요';
         });
-      }).catch(function (e) {
+    }
+    function scanFail(e) {
         var m = String((e && (e.message || e.name)) || e);
         if (/NotAllowed|Permission/i.test(m)) m = '카메라 권한이 막혀 있어요. 브라우저 주소창 옆 설정에서 카메라를 허용해 주세요.';
         document.getElementById('scanMsg').className = 'scan-msg err';
         document.getElementById('scanMsg').textContent = m + ' (닫으면 사진 찍기 방식으로 바뀝니다)';
         if (scanState) scanState.failed = true;
-      });
     }
+    /* 카메라 방향 (v3.2, 2026-12-07): 폴드를 펼쳐 세로로 들어도 카메라가 가로로만 뜸 → 화면이 세로면 세로 카메라를 달라고 하고,
+       폰을 돌리거나 펼치면 카메라를 다시 켬. 사진은 화면에 보이는 모양 그대로 잘라서 보냄 */
+    function camPortrait() { return window.innerHeight > window.innerWidth; }
+    function camConstraints(portrait) {
+      return { facingMode: { ideal: 'environment' }, width: { ideal: portrait ? 1080 : 1920 }, height: { ideal: portrait ? 1920 : 1080 }, aspectRatio: { ideal: portrait ? 9 / 16 : 16 / 9 } };
+    }
+    var camRotT = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(camRotT);
+      camRotT = setTimeout(function () {
+        var p = camPortrait();
+        if (pcam && pcam.stream && !pcam.flip && pcam.portrait !== p) pcamOpen();
+        if (scanState && scanState.q && !scanState.done && scanState.portrait !== p) {
+          var q = scanState.q; scanState.q = null;
+          try { q.stop().then(function () { try { q.clear(); } catch (e) {} if (scanState) { var pr = scanRun(); if (pr) pr.catch(scanFail); } }).catch(function () {}); } catch (e) {}
+        }
+      }, 400);
+    });
 
     function scanClose(cancel) {
       var st = scanState;
@@ -606,9 +628,19 @@
       if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
         msg.className = 'scan-msg err'; msg.textContent = '이 브라우저는 카메라를 못 열어요. 닫고 [사진 추가]로 올려 주세요.'; return;
       }
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      pcamOpen();
+    }
+    function pcamFlip() { if (!pcam) return; pcam.flip = !pcam.flip; pcamOpen(); }
+    function pcamOpen() {
+      if (!pcam) return;
+      var msg = document.getElementById('pcamMsg');
+      if (pcam.stream) { pcam.stream.getTracks().forEach(function (t) { t.stop(); }); pcam.stream = null; }
+      var p = camPortrait();
+      pcam.portrait = p;
+      var my = pcam, tok = pcam.tok = (pcam.tok || 0) + 1;
+      navigator.mediaDevices.getUserMedia({ video: camConstraints(pcam.flip ? !p : p), audio: false })
         .then(function (stream) {
-          if (!pcam) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+          if (!pcam || pcam !== my || pcam.tok !== tok) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
           pcam.stream = stream;
           var v = document.getElementById('pcamVideo');
           v.srcObject = stream;
@@ -626,10 +658,14 @@
       var v = document.getElementById('pcamVideo');
       var w = v.videoWidth, h = v.videoHeight;
       if (!w || !h) return;
-      var k = Math.min(1, 1600 / Math.max(w, h));
+      var bw = v.clientWidth || w, bh = v.clientHeight || h;
+      var sx = 0, sy = 0, sw = w, sh = h;
+      if (w / h > bw / bh) { sw = Math.round(h * bw / bh); sx = Math.round((w - sw) / 2); }
+      else { sh = Math.round(w * bh / bw); sy = Math.round((h - sh) / 2); }
+      var k = Math.min(1, 1600 / Math.max(sw, sh));
       var c = document.createElement('canvas');
-      c.width = Math.round(w * k); c.height = Math.round(h * k);
-      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+      c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
       var fl = document.getElementById('pcamFlash');
       fl.className = 'flash on'; setTimeout(function () { fl.className = 'flash'; }, 60);
       try { navigator.vibrate && navigator.vibrate(40); } catch (e) {}
