@@ -336,7 +336,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.11 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.12 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -642,7 +642,8 @@
        사용자 측정: 가로로 들면 센서 Y+, 세로로 들면 X+. 글자 각도 = Y+ 0, X+ 270(v3.5 에서 세로가 맞았던 각도), Y- 180, X- 90.
        틀리면 [↻ 글자 돌리기] 가 그 방향(X축/Y축)만 90도씩 보정하고 기억(nbCamOffX/Y). 폰을 돌리면 바로 다시 맞춤 */
     function camBigScr() { return /Android/i.test(navigator.userAgent) && Math.min(screen.width || 0, screen.height || 0) >= 600; }
-    var CAM_SEN_R = { 'Y+': 0, 'X+': 270, 'Y-': 180, 'X-': 90 };
+    /* (v3.12) 사용자 확인: v3.11 은 세로 두 방향(왼쪽으로 돌림·오른쪽으로 돌림) 모두 거꾸로 → X+ 90, X- 270 로 바꿈 */
+    var CAM_SEN_R = { 'Y+': 0, 'X+': 90, 'Y-': 180, 'X-': 270 };
     function camSenOff(k) { try { return Number(localStorage.getItem('nbCamOff' + k.charAt(0))) || 0; } catch (e) { return 0; } }
     function camAuto() {
       if (camBigScr() && camSenK) return (CAM_SEN_R[camSenK] + camSenOff(camSenK)) % 360;
@@ -652,6 +653,7 @@
       if (d) return (360 - d) % 360;
       return camBase.portrait ? 270 : 0;
     }
+    try { if (!localStorage.getItem('nbCamV312')) { localStorage.removeItem('nbCamOffX'); localStorage.removeItem('nbCamOffY'); localStorage.setItem('nbCamV312', '1'); } } catch (e) {}
     try { if (!localStorage.getItem('nbCamV311')) { ['nbCamNative', 'nbCamRot_p', 'nbCamRot_l', 'nbCamRot_c', 'nbCamUi_c', 'nbCamUi_n'].forEach(function (k) { localStorage.removeItem(k); }); localStorage.setItem('nbCamV311', '1'); } } catch (e) {}
     camNote();
     /* (v3.10, 2026-12-07) 진단: 펼친 폴드는 카메라를 켜면 세로로 들든 가로로 들든 screen.orientation·창 크기가 똑같이 나옴(사용자 확인)
