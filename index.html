@@ -339,7 +339,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.13 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.14 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -591,13 +591,7 @@
         var box = function (w, h) { var m = Math.min(w, h); return { width: Math.round(Math.min(w * 0.9, m * 1.2)), height: Math.round(m * 0.6) }; };
         return q.start({ facingMode: 'environment' },
           { fps: 10, qrbox: box, videoConstraints: camConstraints(scanState.portrait), experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
-          function (text) {
-            if (scanState !== my || my.done) return;
-            my.done = true;
-            try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
-            scanReply({ text: String(text).trim() });
-            scanClose(false);
-          },
+          function (text) { scanHit(my, text); },
           function () {}
         ).then(function () {
           document.getElementById('scanMsg').textContent = '바코드나 QR 을 화면 가운데에 비춰 주세요';
@@ -605,7 +599,37 @@
           my.started = true;
           scanRotApply();
           setTimeout(scanRotApply, 300);
+          scanDetLoop(my);
         });
+    }
+    function scanHit(my, text) {
+        if (scanState !== my || my.done) return;
+        my.done = true;
+        try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
+        scanReply({ text: String(text).trim() });
+        scanClose(false);
+    }
+    /* (v3.14, 2026-12-07) 사용자: 카메라를 켜 둔 동안엔 못 읽고, 닫았다 다시 열면 화면이 뜨기도 전에 바로 읽힘.
+       원인(추정): html5-qrcode 는 켤 때의 화면 크기로 '읽을 영역'을 정해 두는데, 켠 직후 화면 방향 맞추기(camTurn·scanRotApply)로
+       화면 크기·방향이 바뀌면 그 영역이 실제 영상의 엉뚱한 곳을 가리킴 → 방향 맞추기 전(가림막 동안)에만 읽힘.
+       그래서 폰 내장 인식기(BarcodeDetector)로 영상 전체를 직접 읽는 것을 함께 돌림 (방향·크기 상관없음) */
+    function scanDetLoop(my) {
+        if (!('BarcodeDetector' in window) || my.det) return;
+        my.det = 1;
+        BarcodeDetector.getSupportedFormats().then(function (f) {
+          if (!f || !f.length || scanState !== my) return;
+          var det = new BarcodeDetector({ formats: f }), busy = false;
+          var tick = function () {
+            if (scanState !== my || my.done) return;
+            var v = document.querySelector('#scanView video');
+            if (!busy && v && v.readyState >= 2 && v.videoWidth) {
+              busy = true;
+              det.detect(v).then(function (r) { busy = false; if (r && r.length && r[0].rawValue) scanHit(my, r[0].rawValue); }).catch(function () { busy = false; });
+            }
+            setTimeout(tick, 150);
+          };
+          tick();
+        }).catch(function () {});
     }
     function scanFail(e) {
         var m = String((e && (e.message || e.name)) || e);
