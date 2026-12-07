@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content">
   <meta name="robots" content="noindex, nofollow">
   <title>제조본부 통합관리 시스템</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -244,6 +244,9 @@
     body.phone .tabbar button.on { color: var(--accent); }
     body.phone .tabbar button.in { color: var(--text); }
     body.phone .tabbar button.in.on { color: var(--accent); }
+    /* (v3.13) 자판이 올라와 있으면 아래 탭바를 숨기고 그 자리까지 앱 화면으로 */
+    body.phone.kb .tabbar { display: none; }
+    body.phone.kb main { bottom: 0; }
     body.phone .erpbox, body.phone .dhandle { display: none !important; }
     .ro-chip { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--warn); background: var(--warn-soft); padding: 3px 9px; border-radius: 99px; }
     .pmode { display: block; margin-top: 8px; color: var(--accent); font-weight: 600; cursor: pointer; }
@@ -336,7 +339,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.12 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.13 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -527,8 +530,18 @@
       menu();
     }
 
+    /* (v3.13) 자판 감지: 같은 폭에서 창 높이가 가장 컸을 때보다 25% 넘게 줄면 자판이 올라온 것 */
+    var kbMax = {};
+    function kbCheck() {
+      var w = window.innerWidth, h = window.innerHeight;
+      if (!kbMax[w] || h > kbMax[w]) kbMax[w] = h;
+      document.body.classList.toggle('kb', h < kbMax[w] * 0.75);
+    }
+    window.addEventListener('resize', kbCheck);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', kbCheck);
     var scanState = null;
     var scanLib = null;
+    var scanStopP = null;
 
     function loadScanLib() {
       if (window.Html5Qrcode) return Promise.resolve();
@@ -565,10 +578,13 @@
       document.getElementById('scanMsg').textContent = '카메라 켜는 중...';
       el.className = 'scan on';
       camSettle(function () { return !scanState || scanState.started || scanState.failed; }, null, 15000);
-      loadScanLib().then(scanRun).catch(scanFail);
+      var my = scanState;
+      /* (v3.13) 앞 스캐너 카메라가 완전히 꺼진 뒤에 켬 */
+      Promise.resolve(scanStopP).catch(function () {}).then(loadScanLib).then(function () { if (scanState === my) return scanRun(); }).catch(scanFail);
     }
     function scanRun() {
         if (!scanState) return;
+        var my = scanState;
         var q = new Html5Qrcode('scanView', false);
         scanState.q = q;
         scanState.portrait = camPortrait();
@@ -576,8 +592,8 @@
         return q.start({ facingMode: 'environment' },
           { fps: 10, qrbox: box, videoConstraints: camConstraints(scanState.portrait), experimentalFeatures: { useBarCodeDetectorIfSupported: true } },
           function (text) {
-            if (!scanState || scanState.done) return;
-            scanState.done = true;
+            if (scanState !== my || my.done) return;
+            my.done = true;
             try { navigator.vibrate && navigator.vibrate(80); } catch (e) {}
             scanReply({ text: String(text).trim() });
             scanClose(false);
@@ -585,7 +601,8 @@
           function () {}
         ).then(function () {
           document.getElementById('scanMsg').textContent = '바코드나 QR 을 화면 가운데에 비춰 주세요';
-          if (scanState) scanState.started = true;
+          if (scanState !== my) { try { q.stop().then(function () { try { q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) {} return; }
+          my.started = true;
           scanRotApply();
           setTimeout(scanRotApply, 300);
         });
@@ -757,8 +774,8 @@
       clearTimeout(camRotT);
       camRotT = setTimeout(function () {
         if (camDone || camCompat() || !scanState || !scanState.q || scanState.done || scanState.portrait === camPortrait()) return;
-        var q = scanState.q; scanState.q = null;
-        try { q.stop().then(function () { try { q.clear(); } catch (e) {} if (scanState) { var pr = scanRun(); if (pr) pr.catch(scanFail); } }).catch(function () {}); } catch (e) {}
+        var q = scanState.q, my = scanState; scanState.q = null;
+        try { scanStopP = q.stop().then(function () { try { q.clear(); } catch (e) {} if (scanState === my) { var pr = scanRun(); if (pr) pr.catch(scanFail); } }).catch(function () {}); } catch (e) {}
       }, 700);
     }
     window.addEventListener('resize', camOnChange);
@@ -770,7 +787,7 @@
       if (cancel) scanReply(st.failed ? { error: 'camera' } : { cancel: true });
       scanState = null;
       if (st.q) {
-        try { st.q.stop().then(function () { try { st.q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) {}
+        try { scanStopP = st.q.stop().then(function () { try { st.q.clear(); } catch (e) {} }).catch(function () {}); } catch (e) { scanStopP = null; }
       }
       document.getElementById('scanMsg').className = 'scan-msg';
       document.getElementById('scanMsg').textContent = '카메라 끄는 중...';
