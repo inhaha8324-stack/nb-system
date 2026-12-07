@@ -336,7 +336,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.10 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.11 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -638,30 +638,51 @@
       })();
     }
     function camUiKey() { return 'nbCamUi_' + (camCompat() ? 'c' : 'n'); }
+    /* (v3.11, 2026-12-07) 펼친 폴드: 카메라를 켜면 화면 방향 정보가 들고 있는 방향과 상관없이 같아서(v3.5~v3.9 실패) 기울기 센서로 정함.
+       사용자 측정: 가로로 들면 센서 Y+, 세로로 들면 X+. 글자 각도 = Y+ 0, X+ 270(v3.5 에서 세로가 맞았던 각도), Y- 180, X- 90.
+       틀리면 [↻ 글자 돌리기] 가 그 방향(X축/Y축)만 90도씩 보정하고 기억(nbCamOffX/Y). 폰을 돌리면 바로 다시 맞춤 */
+    function camBigScr() { return /Android/i.test(navigator.userAgent) && Math.min(screen.width || 0, screen.height || 0) >= 600; }
+    var CAM_SEN_R = { 'Y+': 0, 'X+': 270, 'Y-': 180, 'X-': 90 };
+    function camSenOff(k) { try { return Number(localStorage.getItem('nbCamOff' + k.charAt(0))) || 0; } catch (e) { return 0; } }
     function camAuto() {
+      if (camBigScr() && camSenK) return (CAM_SEN_R[camSenK] + camSenOff(camSenK)) % 360;
       try { var o = localStorage.getItem(camUiKey()); if (o !== null && o !== '') return Number(o) % 360; } catch (e) {}
       if (!camCompat()) return 0;
       var d = (camAngle() - camNormal + 360) % 360;
       if (d) return (360 - d) % 360;
       return camBase.portrait ? 270 : 0;
     }
-    try { ['nbCamNative', 'nbCamRot_p', 'nbCamRot_l', 'nbCamRot_c'].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
+    try { if (!localStorage.getItem('nbCamV311')) { ['nbCamNative', 'nbCamRot_p', 'nbCamRot_l', 'nbCamRot_c', 'nbCamUi_c', 'nbCamUi_n'].forEach(function (k) { localStorage.removeItem(k); }); localStorage.setItem('nbCamV311', '1'); } } catch (e) {}
     camNote();
     /* (v3.10, 2026-12-07) 진단: 펼친 폴드는 카메라를 켜면 세로로 들든 가로로 들든 screen.orientation·창 크기가 똑같이 나옴(사용자 확인)
        → 실제로 들고 있는 방향은 기울기 센서(devicemotion 중력, 기기 자체 기준)로 알 수 있는지 확인. 안내 글에 '센서 x,y 방향' 을 0.5초마다 표시 */
-    var camSen = null, camSenOn = false;
+    var camSen = null, camSenOn = false, camSenK = '', camSenT = null;
     function camSenStart() {
       if (camSenOn) return;
       camSenOn = true;
       window.addEventListener('devicemotion', function (e) {
         var g = e.accelerationIncludingGravity;
-        if (g && typeof g.x === 'number' && typeof g.y === 'number') camSen = { x: g.x, y: g.y };
+        if (!g || typeof g.x !== 'number' || typeof g.y !== 'number') return;
+        camSen = { x: g.x, y: g.y };
+        var ax = Math.abs(g.x), ay = Math.abs(g.y), k = '';
+        if (ay > 4 && ay - ax > 2.5) k = g.y > 0 ? 'Y+' : 'Y-';
+        else if (ax > 4 && ax - ay > 2.5) k = g.x > 0 ? 'X+' : 'X-';
+        if (!k || k === camSenK) { clearTimeout(camSenT); camSenT = null; return; }
+        if (!camSenK) { camSenK = k; camSenApply(); return; }
+        if (camSenT) return;
+        camSenT = setTimeout(function () { camSenT = null; camSenK = k; camSenApply(); }, 250);
       });
     }
+    function camSenApply() {
+      if (!camBigScr()) return;
+      if (pcam) pcamLayout();
+      if (scanState && scanState.q) scanRotApply();
+    }
+    if (camBigScr()) camSenStart();
     function camSenTxt() {
       if (!camSen) return '센서 없음';
       var x = camSen.x, y = camSen.y, d = Math.abs(y) >= Math.abs(x) ? (y > 0 ? 'Y+' : 'Y-') : (x > 0 ? 'X+' : 'X-');
-      return '센서 ' + x.toFixed(1) + ',' + y.toFixed(1) + ' ' + d;
+      return '센서 ' + x.toFixed(1) + ',' + y.toFixed(1) + ' ' + d + (camSenK ? '(' + camSenK + ')' : '');
     }
     setInterval(function () {
       var sp, v;
@@ -680,6 +701,14 @@
       el.style.height = (side ? window.innerWidth : window.innerHeight) + 'px';
       el.style.transform = 'translate(-50%, -50%) rotate(' + r + 'deg)';
     }
+    function camUiBump(cur) {
+      if (camBigScr() && camSenK) {
+        var a = camSenK.charAt(0);
+        try { localStorage.setItem('nbCamOff' + a, String((camSenOff(camSenK) + 90) % 360)); } catch (e) {}
+        return;
+      }
+      camUiNext(cur);
+    }
     function camUiNext(cur) {
       var r = ((cur || 0) + 90) % 360;
       try { localStorage.setItem(camUiKey(), String(r)); } catch (e) {}
@@ -688,7 +717,7 @@
     function camHide(el, base) {
       camSettle(function () { return !camCompat(); }, function () { camTurn(el, 0); el.className = base; }, 2500, 200);
     }
-    function scanRot() { if (!scanState) return; camUiNext(scanState.rot); scanRotApply(); }
+    function scanRot() { if (!scanState) return; camUiBump(scanState.rot); scanRotApply(); }
     function scanRotApply() {
       if (!scanState) return;
       var r = scanState.rot = camAuto();
@@ -701,7 +730,7 @@
       var v = document.querySelector('#scanView video'), m = document.getElementById('scanMsg');
       if (v && m && m.className === 'scan-msg') m.innerHTML = '바코드나 QR 을 화면 가운데에 비춰 주세요<span class="cam-info">' + camInfo(v, r) + '</span>';
     }
-    function pcamRot() { if (!pcam) return; camUiNext(pcam.rot); pcamLayout(); }
+    function pcamRot() { if (!pcam) return; camUiBump(pcam.rot); pcamLayout(); }
     function pcamLayout() {
       if (!pcam) return;
       var r = pcam.rot = camAuto();
