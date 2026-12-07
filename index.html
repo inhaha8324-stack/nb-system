@@ -192,6 +192,12 @@
     .scan-top .cam-rot { margin-right: 4px; }
     .cam-info { display: block; font-size: 11px; opacity: .6; margin-top: 2px; }
     .pcam { transform-origin: 50% 50%; }
+    .pcam-nat { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #fff; text-align: center; padding: 24px; font-size: 44px; }
+    .pcam-nat b { font-size: 18px; }
+    .pcam-nat span { font-size: 13.5px; opacity: .75; line-height: 1.6; }
+    .pcam-nat button { margin-top: 10px; font-size: 16px; padding: 12px 28px; border-radius: 24px; border: 0; background: #fff; color: #111; font-weight: 700; }
+    .pcam.nat .pcam-nat { display: flex; }
+    .pcam.nat video, .pcam.nat .cam-rot, .pcam.nat .pcam-bot, .pcam.nat .scan-msg { display: none; }
     .cam-cover { position: fixed; inset: 0; z-index: 105; background: #000; display: none; align-items: center; justify-content: center; }
     .cam-cover.on { display: flex; }
     .cam-cover i { width: 40px; height: 40px; border: 3px solid rgba(255,255,255,.22); border-top-color: #fff; border-radius: 50%; animation: camSpin .8s linear infinite; }
@@ -323,7 +329,9 @@
 
   <div class="pcam" id="pcam">
     <div class="scan-top"><b id="pcamTitle">사진 촬영</b><button class="cam-rot" onclick="pcamRot()" title="글자·버튼이 옆으로 누워 있으면 눌러 보세요 (이 폰에 기억)">&#8635; 글자 돌리기</button><button onclick="pcamClose()">다 찍었어요</button></div>
-    <div class="pcam-box"><video id="pcamVideo" playsinline muted autoplay></video><div class="flash" id="pcamFlash"></div></div>
+    <div class="pcam-box"><video id="pcamVideo" playsinline muted autoplay></video><div class="flash" id="pcamFlash"></div>
+      <div class="pcam-nat">&#128247;<b>폰 카메라로 찍어요</b><span>찍고 확인을 누르면 여기로 돌아와 바로 올라가요.</span><button onclick="pcamFileOpen()">카메라 열기</button></div></div>
+    <input type="file" id="pcamFile" accept="image/*" capture="environment" style="display:none" onchange="pcamFileGot(this)">
     <div class="scan-msg" id="pcamMsg">카메라 켜는 중...</div>
     <div class="pcam-bot"><span class="pcam-n" id="pcamN">0장</span><button class="pcam-shut" id="pcamShut" onclick="pcamShot()" aria-label="찍기"></button><span class="pcam-n"></span></div>
   </div>
@@ -336,7 +344,7 @@
   </div>
 
   <script>
-    var SHELL_BUILD = 'v3.6 / 2026-12-07 GitHub';
+    var SHELL_BUILD = 'v3.7 / 2026-12-07 GitHub';
     /* 보기 전용 링크 (v2.4): 주소 끝 #v=열쇠 → 두 프로그램을 '보기 전용판'(별도 Apps Script, 읽기 권한만)으로 띄움.
        열쇠는 # 뒤라 GitHub 서버로 안 감. 열쇠가 틀리면 보기 전용판이 '링크가 올바르지 않음'을 보여 줌 */
     var VIEW_EXEC = 'https:\u002F\u002Fscript.google.com\u002Fmacros\u002Fs\u002FAKfycbw-PKjhFuq49402Pw3QZifXCHh9wVsUB3KgpBYUOXo3wDVK2MGf-oHnAixVrbza1PhTpg\u002Fexec';
@@ -736,6 +744,12 @@
       document.getElementById('pcamN').textContent = '0장';
       var msg = document.getElementById('pcamMsg');
       msg.className = 'scan-msg'; msg.textContent = '카메라 켜는 중...';
+      if (camBig() || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+        pcam.native = true;
+        document.getElementById('pcam').className = 'pcam on nat';
+        pcamFileOpen();
+        return;
+      }
       document.getElementById('pcam').className = 'pcam on';
       var pv = document.getElementById('pcamVideo');
       camSettle(function () { return !pcam || pcam.failed || pv.videoWidth > 0; }, null, 15000);
@@ -744,6 +758,38 @@
         msg.className = 'scan-msg err'; msg.textContent = '이 브라우저는 카메라를 못 열어요. 닫고 [사진 추가]로 올려 주세요.'; return;
       }
       pcamOpen();
+    }
+    /* (v3.7, 2026-12-07) 폴드를 펼친 큰 화면에서 화면 안 카메라(getUserMedia)를 켜면 안드로이드가 화면을 강제로 돌림(카메라 호환 모드).
+       v3.2~v3.6 에서 글자 돌리기·가림막으로 맞추려 했으나 실제 폰에서 계속 틀림 → 사용자 결정: 큰 화면에서는 [바로 촬영] = 폰 카메라 앱을 바로 엶.
+       찍고 확인 → 돌아와 1600px JPEG 로 줄여 photoShot → 자동으로 닫힘(한 번에 한 장). 접은 화면·일반 폰은 예전처럼 화면 안 카메라로 연달아 */
+    function camBig() { return /Android/i.test(navigator.userAgent) && Math.min(screen.width || 0, screen.height || 0) >= 600; }
+    function pcamFileOpen() {
+      var f = document.getElementById('pcamFile');
+      f.value = '';
+      try { f.click(); } catch (e) {}
+    }
+    document.getElementById('pcamFile').addEventListener('cancel', function () { if (pcam && pcam.native && !pcam.busy) pcamClose(); });
+    function pcamFileGot(input) {
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file || !pcam) { if (pcam && pcam.native) pcamClose(); return; }
+      var my = pcam; my.busy = true;
+      var sp = document.querySelector('#pcam .pcam-nat span');
+      sp.textContent = '사진 올리는 중...';
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 1600 / Math.max(w, h));
+        var c = document.createElement('canvas');
+        c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        if (pcam !== my) return;
+        my.n++;
+        pcamPost({ type: 'photoShot', data: c.toDataURL('image/jpeg', 0.88) });
+        pcamClose();
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); my.busy = false; sp.textContent = '사진을 못 읽었어요. [카메라 열기]로 다시 찍어 주세요.'; };
+      img.src = url;
     }
     function pcamFlip() { if (!pcam) return; pcam.flip = !pcam.flip; pcamOpen(); }
     function pcamOpen() {
@@ -801,6 +847,11 @@
       if (!p) return;
       pcamPost({ type: 'photoCamClosed', n: p.n });
       pcam = null;
+      if (p.native) {
+        document.getElementById('pcam').className = 'pcam';
+        document.querySelector('#pcam .pcam-nat span').textContent = '찍고 확인을 누르면 여기로 돌아와 바로 올라가요.';
+        return;
+      }
       if (p.stream) p.stream.getTracks().forEach(function (t) { t.stop(); });
       var v = document.getElementById('pcamVideo'); v.srcObject = null;
       var m = document.getElementById('pcamMsg'); m.className = 'scan-msg'; m.textContent = '카메라 끄는 중...';
